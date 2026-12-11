@@ -1,0 +1,12 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16   # Postgres 16 with pgvector preinstalled
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: docs
+    ports: ["5432:5432"]            # so your laptop can reach it at localhost:5432
+    volumes:
+      - dbdata:/var/lib/postgresql/data   # data survives restarts
+volumes:
+  dbdata:
