@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Documents from "@/components/Documents";
 import { api, type User } from "@/lib/api";
+import Chat from "@/components/Chat";
 
 export default function Home() {
   const router = useRouter();
@@ -35,6 +36,7 @@ export default function Home() {
 
       <div className="mt-8 max-w-2xl">
         <Documents />
+         <Chat />
       </div>
     </main>
   );

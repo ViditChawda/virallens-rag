@@ -36,3 +36,72 @@ export type Doc = {
 };
 
 export type User = { id: string; email: string };
+
+export type Citation = {
+  n: number;
+  chunkId: string;
+  documentId: string;
+  docName: string;
+  versionNo: number;
+  pageStart: number;
+  pageEnd: number;
+  snippet: string;
+};
+
+export type ChatMessage = {
+  id?: string;
+  role: "user" | "assistant";
+  content: string;
+  citations: Citation[];
+  sources?: Citation[]; // what was retrieved (arrives before the answer)
+  error?: boolean;
+};
+
+export type Conversation = { id: string; title: string; createdAt: string };
+
+type Handlers = {
+  sources?: (s: Citation[]) => void;
+  token?: (t: { text: string }) => void;
+done?: (d: { messageId: string; citations: Citation[]; content?: string }) => void;
+  error?: (e: { error: string }) => void;
+};
+
+// POST a question and read the Server-Sent Events stream as it arrives
+export async function streamChat(conversationId: string, content: string, on: Handlers, signal: AbortSignal) {
+  const res = await fetch(`${API_URL}/conversations/${conversationId}/messages`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+    signal, // lets the Stop button cancel it
+  });
+  if (!res.ok || !res.body) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error ?? "Request failed");
+  }
+
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+
+    // events are separated by a blank line ("\n\n"); a chunk can hold several, or half of one
+    let end: number;
+    while ((end = buffer.indexOf("\n\n")) !== -1) {
+      const raw = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+
+      let event = "message";
+      let data = "";
+      for (const line of raw.split("\n")) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data += line.slice(5).trim();
+      }
+      const payload = data ? JSON.parse(data) : null;
+      (on as Record<string, ((p: any) => void) | undefined>)[event]?.(payload);
+    }
+  }
+}
