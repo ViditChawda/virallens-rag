@@ -1,0 +1,142 @@
+// Prisma schema for virallens-rag.
+// Things Prisma can't express natively (vector column, tsvector generated
+// column, HNSW/GIN indexes, partial unique index) are declared as
+// Unsupported(...) here and finished by hand in the migration SQL.
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["postgresqlExtensions", "partialIndexes"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [vector, pgcrypto]
+}
+
+enum VersionStatus {
+  queued
+  processing
+  ready
+  failed
+}
+
+enum ChunkKind {
+  text
+  table
+}
+
+enum MessageRole {
+  user
+  assistant
+}
+
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  documents        Document[]
+  documentVersions DocumentVersion[]
+  chunks           Chunk[]
+  conversations    Conversation[]
+  messages         Message[]
+
+  @@map("users")
+}
+
+model Document {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  name             String
+  currentVersionId String?  @unique @map("current_version_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currentVersion DocumentVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
+  versions       DocumentVersion[] @relation("DocumentVersions")
+  chunks         Chunk[]
+
+  @@index([userId], map: "documents_user_idx")
+  @@map("documents")
+}
+
+model DocumentVersion {
+  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  // Partial unique index: at most one is_current version per document.
+  documentId String        @unique(map: "one_current_version", where: raw("is_current")) @map("document_id") @db.Uuid
+  userId     String        @map("user_id") @db.Uuid
+  versionNo  Int           @map("version_no")
+  filePath   String        @map("file_path")
+  mime       String
+  sizeBytes  Int           @map("size_bytes")
+  pages      Int?
+  status     VersionStatus @default(queued)
+  error      String?
+  isCurrent  Boolean       @default(false) @map("is_current")
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  document    Document  @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currentFor  Document? @relation("CurrentVersion")
+  chunks      Chunk[]
+
+  @@unique([documentId, versionNo])
+  @@map("document_versions")
+}
+
+model Chunk {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  versionId  String    @map("version_id") @db.Uuid
+  documentId String    @map("document_id") @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  chunkIndex Int       @map("chunk_index")
+  pageStart  Int       @map("page_start")
+  pageEnd    Int       @map("page_end")
+  kind       ChunkKind @default(text)
+  content    String
+
+  // Full-text search: GENERATED ALWAYS AS (...) STORED in the migration SQL.
+  // The dbgenerated default mirrors that expression so Prisma sees no drift.
+  tsv       Unsupported("tsvector")? @default(dbgenerated("to_tsvector('english'::regconfig, content)"))
+  // pgvector column. Read/write it with $queryRaw / $executeRaw.
+  embedding Unsupported("vector(1536)")?
+
+  version  DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  document Document        @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "chunks_user_idx")
+  @@index([tsv], map: "chunks_tsv_idx", type: Gin)
+  // HNSW (vector_cosine_ops) index; the real definition is in the migration SQL.
+  @@index([embedding], map: "chunks_embedding_idx")
+  @@map("chunks")
+}
+
+model Conversation {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  title     String   @default("New chat")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@map("conversations")
+}
+
+model Message {
+  id             String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId String      @map("conversation_id") @db.Uuid
+  userId         String      @map("user_id") @db.Uuid
+  role           MessageRole
+  content        String
+  citations      Json        @default("[]")
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("messages")
+}
