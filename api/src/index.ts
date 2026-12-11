@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 import { prisma } from "./db/prisma.js";
 
 import { authRouter } from "./routes/auth.js";
+import { documentsRouter } from "./routes/document.js";
 
 const app = express();
 app.use(cors({ origin: process.env.WEB_ORIGIN, credentials: true }));
@@ -17,6 +18,7 @@ app.get("/health", async (_req, res) => {
 });
 
 app.use("/auth", authRouter);
+app.use("/documents", documentsRouter); // must be AFTER authRouter, because it uses requireUser")
 
 // Error handler: must be AFTER all routes
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
