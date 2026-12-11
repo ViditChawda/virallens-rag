@@ -6,6 +6,7 @@ import { prisma } from "./db/prisma.js";
 
 import { authRouter } from "./routes/auth.js";
 import { documentsRouter } from "./routes/document.js";
+import { resumePendingIngests } from "./lib/ingest.js";
 
 const app = express();
 app.use(cors({ origin: process.env.WEB_ORIGIN, credentials: true }));
@@ -28,4 +29,7 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 
 
 const port = Number(process.env.PORT ?? 4000);
-app.listen(port, () => console.log(`api on :${port}`));
+app.listen(port, () => {
+  console.log(`api on :${port}`);
+  resumePendingIngests().catch(console.error); // pick up uploads left queued/processing
+});

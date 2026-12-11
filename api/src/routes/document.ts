@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db/prisma.js";
 import { requireUser } from "../middleware/requireUser.js";
+import { ingestVersion } from "../lib/ingest.js";
 
 export const documentsRouter = Router();
 documentsRouter.use(requireUser); // every route below needs a logged-in user
@@ -66,7 +67,8 @@ documentsRouter.post("/", (req, res, next) => {
       });
 
       // TODO step 2: start ingestion for result.version.id here
-
+      ingestVersion(result.version.id).catch(console.error);
+      
       res.status(201).json({
         id: result.doc.id,
         name: result.doc.name,

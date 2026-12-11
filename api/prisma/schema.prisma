@@ -101,7 +101,7 @@ model Chunk {
   // The dbgenerated default mirrors that expression so Prisma sees no drift.
   tsv       Unsupported("tsvector")? @default(dbgenerated("to_tsvector('english'::regconfig, content)"))
   // pgvector column. Read/write it with $queryRaw / $executeRaw.
-  embedding Unsupported("vector(1536)")?
+  embedding Unsupported("vector(384)")?
 
   version  DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
   document Document        @relation(fields: [documentId], references: [id], onDelete: Cascade)
