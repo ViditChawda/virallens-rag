@@ -128,3 +128,18 @@
     @apply font-sans;
   }
 }
+/* citation highlights: in the cited text, and on the original PDF page */
+.source-text mark {
+  background: rgb(250 204 21 / 0.45);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+/* pdf.js text layer text is invisible (it sits over the canvas); only the highlight shows */
+.pdf-view .textLayer mark {
+  background: rgb(250 204 21 / 0.45);
+  color: transparent;
+  border-radius: 2px;
+  margin: -1px;
+  padding: 1px;
+}

@@ -11,12 +11,21 @@ chatRouter.use(requireUser);
 
 const NOT_FOUND = "I couldn't find this in your documents.";
 
-// what we save and send for each cited source
+// what we save and send for each cited source.
+// The FULL chunk text: the sentence or table row behind the answer can be anywhere in it.
 const toCitation = (s: Source) => ({
     n: s.n, chunkId: s.chunkId, documentId: s.documentId, docName: s.docName,
     versionNo: s.versionNo, pageStart: s.pageStart, pageEnd: s.pageEnd,
-    snippet: s.content.slice(0, 400),
+    kind: s.kind, snippet: s.content,
 });
+
+// Models don't always cite as asked. Seen from gpt-oss: 【1】, 【1†L4-L6】, [1, 2].
+// Rewrite all of them to [1] / [1][2], the one format the rest of the app understands.
+export function normalizeCitations(text: string): string {
+    return text
+        .replace(/【\s*(\d+)\s*(?:†[^】]*)?】/g, "[$1]")
+        .replace(/\[(\d+(?:\s*,\s*\d+)+)\]/g, (_m, list: string) => list.split(",").map((n) => `[${n.trim()}]`).join(""));
+}
 
 // List my conversations
 chatRouter.get("/", async (req, res) => {
@@ -124,14 +133,16 @@ chatRouter.post("/:id/messages", async (req, res) => {
             }
         }
 
-        // keep only the sources the answer actually cited
+        // one citation format for storage and display, then keep only the sources the answer cited
+        answer = normalizeCitations(answer);
         const usedNumbers = new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])));
         const citations = sources.filter((s) => usedNumbers.has(s.n)).map(toCitation);
 
         const msg = await prisma.message.create({
             data: { conversationId: convo.id, userId, role: "assistant", content: answer, citations },
         });
-        send("done", { messageId: msg.id, citations });
+        // content: the normalized text replaces what was streamed
+        send("done", { messageId: msg.id, citations, content: answer });
     } catch (err) {
         if (abort.signal.aborted) return; // user left: nothing to send
         console.error("chat failed:", err);

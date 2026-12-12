@@ -1,5 +1,9 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "/api";
 
+// The original file of the version a citation came from (owner-checked by the API)
+export const citationFileUrl = (c: { documentId: string; versionNo: number }) =>
+  `${API_URL}/documents/${c.documentId}/versions/${c.versionNo}/file`;
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
@@ -46,7 +50,8 @@ export type Citation = {
   versionNo: number;
   pageStart: number;
   pageEnd: number;
-  snippet: string;
+  kind?: "text" | "table"; // missing on answers saved before it was added
+  snippet: string;         // the cited chunk (older answers: first 400 characters)
 };
 
 export type ChatMessage = {

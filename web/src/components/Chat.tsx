@@ -1,15 +1,25 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
-  ArrowUp, FileText, FolderOpen, LogOut, Menu, MessageSquare, Plus, Sparkles, Square, Trash2, X,
+  ArrowUp, Download, ExternalLink, FileText, FolderOpen, LogOut, Menu, MessageSquare, Plus, Sparkles, Square, Trash2, X,
 } from "lucide-react";
-import { api, streamChat, type ChatMessage, type Citation, type Conversation, type User } from "@/lib/api";
+import {
+  api, citationFileUrl, streamChat, type ChatMessage, type Citation, type Conversation, type User,
+} from "@/lib/api";
+import { claimFor, highlightPattern, normalizeCitations, splitByPattern, termsFrom } from "@/lib/highlight";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+
+// pdf.js is big and browser-only: load it the first time someone opens the PDF tab
+const PdfPageView = dynamic(() => import("@/components/PdfPageView"), { ssr: false });
+
+// an open citation: the source, plus the answer sentence(s) that cited it (what we highlight)
+type OpenSource = { source: Citation; claim: string };
 
 const SUGGESTIONS = [
   "Summarize my most recent document",
@@ -30,7 +40,7 @@ export default function Chat({ user, onLogout, onToggleDocs }: {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
-  const [openSource, setOpenSource] = useState<Citation | null>(null);
+  const [openSource, setOpenSource] = useState<OpenSource | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false); // conversation list on small screens
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -214,8 +224,8 @@ export default function Chat({ user, onLogout, onToggleDocs }: {
                   key={m.id ?? i}
                   message={m}
                   thinking={streaming && i === messages.length - 1 && !m.content}
-                  activeSource={openSource}
-                  onCite={setOpenSource}
+                  activeSource={openSource?.source ?? null}
+                  onCite={(c) => setOpenSource({ source: c, claim: claimFor(m.content, c.n) })}
                 />
               ))}
               <div ref={bottomRef} />
@@ -255,7 +265,14 @@ export default function Chat({ user, onLogout, onToggleDocs }: {
           </p>
         </div>
 
-        {openSource && <SourcePanel source={openSource} onClose={() => setOpenSource(null)} />}
+        {openSource && (
+          <SourcePanel
+            key={openSource.source.chunkId}
+            source={openSource.source}
+            claim={openSource.claim}
+            onClose={() => setOpenSource(null)}
+          />
+        )}
       </main>
     </>
   );
@@ -303,9 +320,8 @@ function MessageView({ message, thinking, activeSource, onCite }: {
   const pool = message.citations.length ? message.citations : message.sources ?? [];
   const find = (n: number) => pool.find((c) => c.n === n);
 
-  // gpt-oss sometimes cites as 【1†L1-L3】: normalize to [1], then turn [n] into links we render as chips
-  const text = message.content
-    .replace(/【(\d+)†[^】]*】/g, "[$1]")
+  // gpt-oss sometimes cites as 【1】 or 【1†L1-L3】: normalize to [1], then turn [n] into links we render as chips
+  const text = normalizeCitations(message.content)
     .replace(/\[(\d+)\]/g, (m, n) => (find(Number(n)) ? `[${n}](#cite-${n})` : m));
 
   return (
@@ -393,9 +409,45 @@ function MessageView({ message, thinking, activeSource, onCite }: {
   );
 }
 
-function SourcePanel({ source, onClose }: { source: Citation; onClose: () => void }) {
+// rehype plugin: wrap matches inside rendered markdown (e.g. table cells) in <mark>
+type HNode = { type: string; value?: string; tagName?: string; properties?: object; children?: HNode[] };
+function rehypeMark(re: RegExp | null) {
+  return () => (tree: HNode) => {
+    if (!re) return;
+    const walk = (node: HNode) => {
+      if (!node.children) return;
+      node.children = node.children.flatMap((child): HNode[] => {
+        if (child.type !== "text" || !child.value) {
+          walk(child);
+          return [child];
+        }
+        return splitByPattern(child.value, re).map((p) =>
+          p.hit
+            ? { type: "element", tagName: "mark", properties: {}, children: [{ type: "text", value: p.text }] }
+            : { type: "text", value: p.text },
+        );
+      });
+    };
+    walk(tree);
+  };
+}
+
+function SourcePanel({ source, claim, onClose }: { source: Citation; claim: string; onClose: () => void }) {
+  const isPdf = /\.pdf$/i.test(source.docName);
+  const [tab, setTab] = useState<"text" | "pdf">("text");
+  const pattern = useMemo(() => highlightPattern(termsFrom(claim)), [claim]);
+  const isTable = source.kind === "table" || (!source.kind && source.snippet.trimStart().startsWith("|"));
+  const truncated = !source.kind && source.snippet.length >= 400; // answers saved before full chunks were stored
+  const fileUrl = citationFileUrl(source);
+  const textRef = useRef<HTMLDivElement>(null);
+
+  // show the first highlighted match, not the top of the chunk
+  useEffect(() => {
+    if (tab === "text") textRef.current?.querySelector("mark")?.scrollIntoView({ block: "center" });
+  }, [tab]);
+
   return (
-    <div className="absolute inset-y-0 right-0 z-20 flex w-full flex-col border-l bg-background shadow-xl sm:w-96">
+    <div className="absolute inset-y-0 right-0 z-20 flex w-full flex-col border-l bg-background shadow-xl sm:w-[30rem]">
       <div className="flex h-14 shrink-0 items-center justify-between border-b px-4">
         <div className="flex items-center gap-2">
           <span className="flex size-5 items-center justify-center rounded-md bg-primary text-[0.7rem] font-medium text-primary-foreground">
@@ -407,7 +459,8 @@ function SourcePanel({ source, onClose }: { source: Citation; onClose: () => voi
           <X />
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+
+      <div className="shrink-0 space-y-3 border-b px-4 py-3">
         <div className="flex items-start gap-2">
           <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0">
@@ -415,10 +468,57 @@ function SourcePanel({ source, onClose }: { source: Citation; onClose: () => voi
             <p className="text-xs text-muted-foreground">Version {source.versionNo} · {pageLabel(source)}</p>
           </div>
         </div>
-        <blockquote className="mt-4 rounded-lg border-l-2 border-primary bg-muted/50 p-3 text-sm leading-6 whitespace-pre-wrap text-foreground/90">
-          {source.snippet}
-          {source.snippet.length >= 400 && <span className="text-muted-foreground"> …</span>}
-        </blockquote>
+        {isPdf && (
+          <div className="flex rounded-lg bg-muted p-0.5 text-xs font-medium">
+            {(["text", "pdf"] as const).map((t) => (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                className={cn(
+                  "flex-1 rounded-md px-3 py-1.5 transition-colors",
+                  tab === t ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t === "text" ? "Cited text" : "Original page"}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div ref={textRef} className="min-h-0 flex-1 overflow-y-auto p-4">
+        {tab === "pdf" ? (
+          <PdfPageView url={fileUrl} pageStart={source.pageStart} pageEnd={source.pageEnd} pattern={pattern} />
+        ) : isTable ? (
+          <div className="source-text overflow-x-auto text-xs [&_table]:w-full [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:bg-muted [&_th]:px-2 [&_th]:py-1 [&_th]:text-left">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              rehypePlugins={[rehypeMark(pattern)] as unknown as React.ComponentProps<typeof ReactMarkdown>["rehypePlugins"]}
+            >
+              {source.snippet}
+            </ReactMarkdown>
+          </div>
+        ) : (
+          <blockquote className="source-text rounded-lg border-l-2 border-primary bg-muted/50 p-3 text-sm leading-6 whitespace-pre-wrap text-foreground/90">
+            {splitByPattern(source.snippet, pattern).map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : p.text))}
+            {truncated && <span className="text-muted-foreground"> …</span>}
+          </blockquote>
+        )}
+        {tab === "text" && pattern && (
+          <p className="mt-3 text-xs text-muted-foreground">Highlighted: words and numbers from the answer that cite this source.</p>
+        )}
+      </div>
+
+      <div className="shrink-0 border-t px-4 py-2.5">
+        <a
+          href={isPdf ? `${fileUrl}#page=${source.pageStart}` : fileUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {isPdf ? <ExternalLink className="size-3.5" /> : <Download className="size-3.5" />}
+          {isPdf ? `Open page ${source.pageStart} in a new tab` : "Download the original file"}
+        </a>
       </div>
     </div>
   );

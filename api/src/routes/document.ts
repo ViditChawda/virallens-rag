@@ -167,6 +167,39 @@ documentsRouter.post("/:id/versions", async (req, res, next) => {
 });
 
 // ─────────────────────────────────────────────
+// The original file of ONE version, so a citation can open the exact
+// file (and page) the answer came from.
+// ─────────────────────────────────────────────
+const MIME: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".txt": "text/plain; charset=utf-8",
+  ".md": "text/plain; charset=utf-8",
+};
+
+documentsRouter.get("/:id/versions/:versionNo/file", async (req, res) => {
+  const versionNo = Number(req.params.versionNo);
+  if (!Number.isInteger(versionNo) || versionNo < 1) return res.status(404).json({ error: "File not found" });
+
+  // owner check is part of the query: someone else's document looks exactly like a missing one
+  const version = await prisma.documentVersion.findFirst({
+    where: { documentId: req.params.id, versionNo, userId: req.userId! },
+    include: { document: { select: { name: true } } },
+  });
+  // the path comes from the database, never from the URL
+  if (!version || !fs.existsSync(version.filePath)) return res.status(404).json({ error: "File not found" });
+
+  const ext = path.extname(version.filePath).toLowerCase();
+  res.setHeader("Content-Type", MIME[ext] ?? "application/octet-stream");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "private, no-store");
+  // PDFs open in the browser; other types download. Name is encoded, so it can't break the header.
+  const disposition = ext === ".pdf" ? "inline" : "attachment";
+  res.setHeader("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(version.document.name)}`);
+  res.sendFile(path.resolve(version.filePath));
+});
+
+// ─────────────────────────────────────────────
 // Retry processing of a document's latest version
 // ─────────────────────────────────────────────
 documentsRouter.post("/:id/retry", async (req, res) => {
