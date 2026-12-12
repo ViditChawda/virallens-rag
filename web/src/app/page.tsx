@@ -21,6 +21,10 @@ export default function Home() {
 
   async function logout() {
     await api("/auth/logout", { method: "POST" });
+    // cacheComponents keeps this page mounted (hidden) after navigating away, with its state.
+    // Clearing the user unmounts Chat and Documents, so the next login starts empty
+    // instead of showing the previous account's open chat.
+    setUser(null);
     router.replace("/login");
   }
 

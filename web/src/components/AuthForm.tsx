@@ -31,6 +31,9 @@ export default function AuthForm({ mode }: { mode: "signup" | "login" }) {
   async function onSubmit(values: FormValues) {
     try {
       await api(`/auth/${mode}`, { method: "POST", body: JSON.stringify(values) });
+      // this page stays mounted after navigating away (cacheComponents), so clear the
+      // password: it must not still be filled in when someone comes back to log in
+      form.reset();
       router.push("/"); // logged in: go home
     } catch (err) {
       // Server errors (e.g. "Email already registered") show above the button
