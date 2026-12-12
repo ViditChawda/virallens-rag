@@ -1,0 +1,6 @@
+{$DOMAIN} {
+    handle_path /api/* {
+        reverse_proxy api:4000
+    }
+    reverse_proxy web:3000
+}

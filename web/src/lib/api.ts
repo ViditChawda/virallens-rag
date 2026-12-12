@@ -1,4 +1,4 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "/api";
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
@@ -102,7 +102,7 @@ export async function streamChat(conversationId: string, content: string, on: Ha
         else if (line.startsWith("data:")) data += line.slice(5).trim();
       }
       const payload = data ? JSON.parse(data) : null;
-      (on as Record<string, ((p: any) => void) | undefined>)[event]?.(payload);
+      (on as Record<string, ((p: unknown) => void) | undefined>)[event]?.(payload);
     }
   }
 }
