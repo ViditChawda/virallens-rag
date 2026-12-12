@@ -33,6 +33,7 @@ export type Doc = {
   status: "queued" | "processing" | "ready" | "failed";
   error: string | null;
   pages: number | null;
+  currentVersionNo: number | null; // the version that answers questions (null = none ready yet)
 };
 
 export type User = { id: string; email: string };

@@ -2,13 +2,16 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Loader2 } from "lucide-react";
+import Chat from "@/components/Chat";
 import Documents from "@/components/Documents";
 import { api, type User } from "@/lib/api";
-import Chat from "@/components/Chat";
+import { cn } from "@/lib/utils";
 
 export default function Home() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
+  const [docsOpen, setDocsOpen] = useState(false); // documents panel on small screens
 
   useEffect(() => {
     api<User>("/auth/me")
@@ -21,23 +24,32 @@ export default function Home() {
     router.replace("/login");
   }
 
-  if (!user) return null;
+  if (!user) {
+    return (
+      <div className="flex h-dvh items-center justify-center text-muted-foreground">
+        <Loader2 className="size-5 animate-spin" />
+      </div>
+    );
+  }
 
   return (
-    <main className="p-8">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">Chat with your documents</h1>
-        <div className="flex items-center gap-3 text-sm">
-          <span className="text-gray-600">{user.email}</span>
-          <button onClick={logout} className="rounded-md border px-3 py-1">Log out</button>
-        </div>
-      </div>
-      <p className="mt-8 text-gray-500">Signed in. Documents and chat come next.</p>
+    <div className="flex h-dvh overflow-hidden bg-background">
+      {/* left: conversations · middle: chat */}
+      <Chat user={user} onLogout={logout} onToggleDocs={() => setDocsOpen((o) => !o)} />
 
-      <div className="mt-8 max-w-2xl">
-        <Documents />
-         <Chat />
-      </div>
-    </main>
+      {/* right: documents (always visible on large screens, a slide-over on small ones) */}
+      {docsOpen && (
+        <div className="fixed inset-0 z-30 bg-black/30 lg:hidden" onClick={() => setDocsOpen(false)} />
+      )}
+      <aside
+        className={cn(
+          "fixed inset-y-0 right-0 z-40 w-[22rem] max-w-[90vw] border-l bg-background transition-transform",
+          "lg:static lg:z-auto lg:translate-x-0 lg:bg-muted/30",
+          docsOpen ? "translate-x-0" : "translate-x-full",
+        )}
+      >
+        <Documents onClose={() => setDocsOpen(false)} />
+      </aside>
+    </div>
   );
 }

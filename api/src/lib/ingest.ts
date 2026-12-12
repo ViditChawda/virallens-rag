@@ -1,9 +1,12 @@
 import { prisma } from "../db/prisma.js";
-import { parseFile } from "./parse.js";
+import { Prisma } from "../generated/prisma/client.js";
+import { parseFile, pageText } from "./parse.js";
 import { chunkPages } from "./chunk.js";
 import { embedDocuments, toPgVector } from "./embed.js";
 // An error message that's safe to show the user
 class UserFacingError extends Error { }
+
+const INSERT_BATCH = 200; // chunks per INSERT statement (9 params each, well under Postgres' limit)
 
 /**
  * On server start: re-run versions that never finished (server restarted
@@ -27,7 +30,7 @@ export async function ingestVersion(versionId: string) {
 
   try {
     const pages = await parseFile(v.filePath);
-    const totalText = pages.reduce((n, p) => n + p.text.trim().length, 0);
+    const totalText = pages.reduce((n, p) => n + pageText(p).trim().length, 0);
     if (totalText < 20) {
       throw new UserFacingError("No readable text found. It may be a scanned PDF (OCR isn't supported).");
     }
@@ -45,28 +48,40 @@ export async function ingestVersion(versionId: string) {
       async (tx) => {
         await tx.chunk.deleteMany({ where: { versionId } }); // makes "retry" safe
 
-        for (const [i, c] of chunks.entries()) {
-          // tsv is NOT inserted: it's GENERATED ALWAYS from content, so Postgres fills it in.
-          // (raw SQL is still needed once we add the embedding vector column)
+        // Insert in batches: one INSERT with many rows is far faster than one INSERT per chunk.
+        // tsv is NOT inserted: it's GENERATED ALWAYS from content, so Postgres fills it in.
+        // Raw SQL because Prisma can't write the vector column.
+        for (let s = 0; s < chunks.length; s += INSERT_BATCH) {
+          const rows = chunks.slice(s, s + INSERT_BATCH).map((c, k) => Prisma.sql`(
+            ${v.id}::uuid, ${v.documentId}::uuid, ${v.userId}::uuid, ${s + k},
+            ${c.pageStart}, ${c.pageEnd}, ${c.kind}::"ChunkKind", ${c.content},
+            ${toPgVector(vectors[s + k])}::vector)`);
           await tx.$executeRaw`
-  INSERT INTO chunks (version_id, document_id, user_id, chunk_index,
-                      page_start, page_end, kind, content, embedding)
-  VALUES (${v.id}::uuid, ${v.documentId}::uuid, ${v.userId}::uuid, ${i},
-          ${c.pageStart}, ${c.pageEnd}, ${c.kind}::"ChunkKind", ${c.content},
-          ${toPgVector(vectors[i])}::vector)`;
+            INSERT INTO chunks (version_id, document_id, user_id, chunk_index,
+                                page_start, page_end, kind, content, embedding)
+            VALUES ${Prisma.join(rows)}`;
         }
 
-        // this version becomes the current one: old current → false, this → true
-        await tx.documentVersion.updateMany({
-          where: { documentId: v.documentId, isCurrent: true },
-          data: { isCurrent: false },
+        // If a NEWER version is already current (e.g. v3 finished before v2), don't take over:
+        // just mark this one ready and leave the newer one answering.
+        const newerIsCurrent = await tx.documentVersion.findFirst({
+          where: { documentId: v.documentId, isCurrent: true, versionNo: { gt: v.versionNo } },
+          select: { id: true },
         });
+
+        if (!newerIsCurrent) {
+          // this version becomes the current one: old current → false, this → true
+          await tx.documentVersion.updateMany({
+            where: { documentId: v.documentId, isCurrent: true },
+            data: { isCurrent: false },
+          });
+        }
         await tx.documentVersion.update({
           where: { id: v.id },
-          data: { status: "ready", isCurrent: true, pages: pages.length },
+          data: { status: "ready", isCurrent: !newerIsCurrent, pages: pages.length },
         });
       },
-      { timeout: 60_000 }, // the default is 5s; big PDFs need longer
+      { timeout: 120_000 }, // the default is 5s; big files need longer
     );
   } catch (err) {
     console.error(`ingest ${versionId} failed:`, err);
