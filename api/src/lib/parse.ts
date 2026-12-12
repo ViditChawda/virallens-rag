@@ -45,6 +45,9 @@ async function parsePdf(filePath: string): Promise<Page[]> {
   let prevTable: Extract<Block, { kind: "table" }> | null = null; // last table on the previous page
 
   for (let i = 1; i <= pdf.numPages; i++) {
+    // Parsing runs on the same thread that serves requests: give waiting requests
+    // (the document list, chat) a turn between pages instead of after the whole file.
+    await new Promise((resolve) => setImmediate(resolve));
     const page = await pdf.getPage(i);
     const content = await page.getTextContent();
 

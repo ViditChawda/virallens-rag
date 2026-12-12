@@ -23,6 +23,7 @@ export default function Documents({ onClose }: { onClose?: () => void }) {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [pendingName, setPendingName] = useState<string | null>(null); // file being sent right now
   const [dragging, setDragging] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null); // doc getting a new version / retry / delete
   const inputRef = useRef<HTMLInputElement>(null);
@@ -58,10 +59,21 @@ export default function Documents({ onClose }: { onClose?: () => void }) {
     }
   }
 
-  // Upload a brand-new document (becomes v1)
+  // Upload a brand-new document (becomes v1).
+  // The row appears as soon as the file is picked, and takes the server's status the moment
+  // the upload returns, instead of waiting for the file transfer AND a full list reload.
   async function uploadNew(file: File) {
     setUploading(true);
-    await run(null, () => uploadFile("/documents", file));
+    setPendingName(file.name);
+    await run(null, async () => {
+      const created = await uploadFile<{ id: string; name: string; status: Doc["status"]; versionNo: number }>(
+        "/documents", file);
+      setDocs((prev) => [{
+        id: created.id, name: created.name, createdAt: new Date().toISOString(), versionNo: created.versionNo,
+        status: created.status, error: null, pages: null, currentVersionNo: null,
+      }, ...prev.filter((d) => d.id !== created.id)]);
+    });
+    setPendingName(null);
     setUploading(false);
     if (inputRef.current) inputRef.current.value = ""; // allow re-uploading the same file
   }
@@ -135,12 +147,13 @@ export default function Documents({ onClose }: { onClose?: () => void }) {
           <div className="space-y-2 pt-2">
             {[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse rounded-xl bg-muted" />)}
           </div>
-        ) : docs.length === 0 ? (
+        ) : docs.length === 0 && !pendingName ? (
           <p className="pt-6 text-center text-sm text-muted-foreground">
             No documents yet. Upload one to start asking questions.
           </p>
         ) : (
           <ul className="space-y-2 pt-2">
+            {pendingName && <UploadingRow name={pendingName} />}
             {docs.map((d) => (
               <DocRow key={d.id} doc={d} busy={busyId === d.id}
                 onNewVersion={(e) => onNewVersion(d, e)}
@@ -151,6 +164,27 @@ export default function Documents({ onClose }: { onClose?: () => void }) {
         )}
       </div>
     </div>
+  );
+}
+
+// placeholder row while the file is still being sent to the server
+function UploadingRow({ name }: { name: string }) {
+  const ext = name.split(".").pop()?.toUpperCase() ?? "";
+  return (
+    <li className="rounded-xl border bg-background p-3 shadow-xs">
+      <div className="flex items-start gap-3">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+          <FileText className="size-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium" title={name}>{name}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">{ext} · v1</p>
+        </div>
+        <Badge variant="outline" className={cn("shrink-0 gap-1 border-transparent", STATUS.queued.className)}>
+          <Loader2 className="size-3 animate-spin" /> Uploading
+        </Badge>
+      </div>
+    </li>
   );
 }
 
